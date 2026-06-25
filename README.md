@@ -95,13 +95,6 @@ All tables are in **BCNF (Boyce-Codd Normal Form)** with proper foreign key rela
 
 ## 🔑 Demo Credentials
 
-### Admin Account
-| Field    | Value              |
-|----------|--------------------|
-| Email    | `admin@gmail.com`  |
-| Password | `admin123`         |
-| Role     | Full system access |
-
 ### User Account
 | Field    | Value             |
 |----------|-------------------|
