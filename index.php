@@ -1,6 +1,5 @@
 <?php
-session_start();
-
+require_once 'security.php';
 require_once 'db.php';
 
 // Check if user is logged in
@@ -9,7 +8,7 @@ $user_role = isset($_SESSION['role']) ? $_SESSION['role'] : '';
 
 // Redirect based on login status
 if ($is_logged_in) {
-    if ($user_role == 'admin') {
+    if ($user_role === 'admin') {
         header("Location: admin_dashboard.php");
         exit();
     } else {
@@ -21,37 +20,57 @@ if ($is_logged_in) {
 $login_error = '';
 
 // Process login form
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['login_btn'])) {
-    $email = mysqli_real_escape_string($conn, $_POST['email']);
-    $password = $_POST['password'];
-
-    // ✅ Hardcoded admin check (not stored in database)
-    if ($email === 'admin@gmail.com' && $password === 'admin123') {
-        $_SESSION['user_id'] = 0;
-        $_SESSION['role']    = 'admin';
-        $_SESSION['email']   = $email;
-        header("Location: admin_dashboard.php");
-        exit();
-    }
-
-    // Query database for regular users
-    $query  = "SELECT * FROM USERS WHERE Email = '$email'";
-    $result = mysqli_query($conn, $query);
-
-    if (mysqli_num_rows($result) > 0) {
-        $user = mysqli_fetch_assoc($result);
-
-        if (password_verify($password, $user['Password'])) {
-            $_SESSION['user_id'] = $user['UserID'];
-            $_SESSION['role']    = $user['Role'];
-            $_SESSION['email']   = $user['Email'];
-            header("Location: user_dashboard.php");
-            exit();
-        } else {
-            $login_error = "Invalid password!";
-        }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_btn'])) {
+    if (!verify_csrf()) {
+        $login_error = "Invalid request. Please refresh and try again.";
     } else {
-        $login_error = "User not found!";
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+
+        if ($email === '' || $password === '') {
+            $login_error = "Email and password are required!";
+        } else {
+            // Optional env-configured admin account (no hardcoded credentials in code)
+            $env_admin_email = getenv('ADMIN_EMAIL');
+            $env_admin_hash  = getenv('ADMIN_PASSWORD_HASH');
+            if ($env_admin_email && $env_admin_hash && hash_equals($env_admin_email, $email) && password_verify($password, $env_admin_hash)) {
+                session_regenerate_id(true);
+                $_SESSION['user_id'] = 0;
+                $_SESSION['role']    = 'admin';
+                $_SESSION['email']   = $email;
+                header("Location: admin_dashboard.php");
+                exit();
+            }
+
+            // Query database for user (admin or regular user) using prepared statement
+            $stmt = mysqli_prepare($conn, "SELECT UserID, Email, Password, Role FROM USERS WHERE Email = ? LIMIT 1");
+            if ($stmt) {
+                mysqli_stmt_bind_param($stmt, "s", $email);
+                mysqli_stmt_execute($stmt);
+                $result = mysqli_stmt_get_result($stmt);
+                $user = $result ? mysqli_fetch_assoc($result) : null;
+                mysqli_stmt_close($stmt);
+
+                if ($user && password_verify($password, $user['Password'])) {
+                    session_regenerate_id(true);
+                    $_SESSION['user_id'] = (int) $user['UserID'];
+                    $_SESSION['role']    = $user['Role'];
+                    $_SESSION['email']   = $user['Email'];
+                    if ($user['Role'] === 'admin') {
+                        header("Location: admin_dashboard.php");
+                    } else {
+                        header("Location: user_dashboard.php");
+                    }
+                    exit();
+                } else {
+                    // Generic error prevents account enumeration
+                    $login_error = "Invalid email or password!";
+                }
+            } else {
+                error_log("Login query prepare failed: " . mysqli_error($conn));
+                $login_error = "Unable to process login right now. Please try again.";
+            }
+        }
     }
 }
 ?>
@@ -217,6 +236,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['login_btn'])) {
         <?php endif; ?>
 
         <form method="POST" action="">
+            <?php echo csrf_field(); ?>
             <div class="form-group">
                 <label for="email">Email Address</label>
                 <input type="email" id="email" name="email" required placeholder="Enter your email">

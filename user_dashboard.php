@@ -1,15 +1,14 @@
 <?php
-session_start();
-
+require_once 'security.php';
 require_once 'db.php';
 
 // Check if user is logged in
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'user') {
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'user') {
     header("Location: index.php");
     exit();
 }
 
-$user_id = $_SESSION['user_id'];
+$user_id = (int)$_SESSION['user_id'];
 $user_email = $_SESSION['email'];
 $success_msg = '';
 $error_msg = '';
@@ -18,143 +17,204 @@ $error_msg = '';
 $stations_result = mysqli_query($conn, "SELECT DISTINCT StationName FROM STATION ORDER BY StationName");
 
 // Get user info
-$user_query = "SELECT * FROM USERS WHERE UserID = $user_id";
-$user_result = mysqli_query($conn, $user_query);
-$user_info = mysqli_fetch_assoc($user_result);
+$ustmt = mysqli_prepare($conn, "SELECT UserID, Name, Email, Phone, Role FROM USERS WHERE UserID = ? LIMIT 1");
+mysqli_stmt_bind_param($ustmt, "i", $user_id);
+mysqli_stmt_execute($ustmt);
+$user_result = mysqli_stmt_get_result($ustmt);
+$user_info = $user_result ? mysqli_fetch_assoc($user_result) : null;
+mysqli_stmt_close($ustmt);
 
-// Handle passenger CRUD
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    if (isset($_POST['add_passenger'])) {
-        $passenger_name = mysqli_real_escape_string($conn, $_POST['passenger_name']);
-        $age = (int)$_POST['age'];
-        $gender = mysqli_real_escape_string($conn, $_POST['gender']);
-        
-        $query = "INSERT INTO PASSENGER (UserID, PassengerName, Age, Gender) 
-                  VALUES ($user_id, '$passenger_name', $age, '$gender')";
-        
-        if (mysqli_query($conn, $query)) {
-            $success_msg = "Passenger added successfully!";
-        } else {
-            $error_msg = "Error adding passenger: " . mysqli_error($conn);
-        }
-    }
-    
-    if (isset($_POST['edit_passenger'])) {
-        $passenger_id = (int)$_POST['passenger_id'];
-        $passenger_name = mysqli_real_escape_string($conn, $_POST['passenger_name']);
-        $age = (int)$_POST['age'];
-        $gender = mysqli_real_escape_string($conn, $_POST['gender']);
-        
-        $query = "UPDATE PASSENGER SET PassengerName='$passenger_name', Age=$age, Gender='$gender' WHERE PassengerID=$passenger_id";
-        
-        if (mysqli_query($conn, $query)) {
-            $success_msg = "Passenger updated successfully!";
-        } else {
-            $error_msg = "Error updating passenger: " . mysqli_error($conn);
-        }
-    }
-    
-    if (isset($_POST['delete_passenger'])) {
-        $passenger_id = (int)$_POST['passenger_id'];
-        $query = "DELETE FROM PASSENGER WHERE PassengerID=$passenger_id";
-        
-        if (mysqli_query($conn, $query)) {
-            $success_msg = "Passenger deleted successfully!";
-        } else {
-            $error_msg = "Error deleting passenger: " . mysqli_error($conn);
-        }
-    }
-    
-    if (isset($_POST['book_ticket'])) {
-        $train_id = (int)$_POST['train_id'];
-        $selected = $_POST['passenger_id'];
-        $passenger_ids = is_array($selected) ? $selected : array($selected);
+// Handle passenger CRUD & ticket booking
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verify_csrf()) {
+        $error_msg = "Invalid request. Please refresh and try again.";
+    } else {
+        $valid_genders = array('Male', 'Female', 'Other');
 
-        // Check train availability
-        $train_query = "SELECT * FROM TRAIN WHERE TrainID = $train_id";
-        $train_result = mysqli_query($conn, $train_query);
-        $train = mysqli_fetch_assoc($train_result);
+        if (isset($_POST['add_passenger'])) {
+            $passenger_name = trim((string)($_POST['passenger_name'] ?? ''));
+            $age = (int)($_POST['age'] ?? 0);
+            $gender = (string)($_POST['gender'] ?? '');
 
-        // Count already confirmed tickets
-        $booked_query = "SELECT COUNT(*) as booked FROM TICKET WHERE TrainID = $train_id AND Status = 'CNF'";
-        $booked_result = mysqli_query($conn, $booked_query);
-        $booked = mysqli_fetch_assoc($booked_result);
-        $booked_count = (int)$booked['booked'];
-
-        $booking_date = date('Y-m-d');
-        $results = array();
-
-        foreach ($passenger_ids as $pid) {
-            $pid = (int)$pid;
-            if ($booked_count < (int)$train['TotalSeats']) {
-                $status = 'CNF';
-                $fare = $train['Fare'];
-                $booked_count++; // reserve seat for this passenger
+            if ($passenger_name === '' || $age < 1 || $age > 120 || !in_array($gender, $valid_genders, true)) {
+                $error_msg = "Please enter valid passenger details.";
             } else {
-                $status = 'WTL';
-                $fare = 0;
-            }
-
-            $ins = "INSERT INTO TICKET (UserID, TrainID, PassengerID, Status, BookingDate, Fare) 
-                    VALUES ($user_id, $train_id, $pid, '$status', '$booking_date', $fare)";
-
-            if (mysqli_query($conn, $ins)) {
-                $results[] = array('pid' => $pid, 'status' => $status);
-            } else {
-                $results[] = array('pid' => $pid, 'status' => 'ERROR', 'error' => mysqli_error($conn));
+                $stmt = mysqli_prepare($conn, "INSERT INTO PASSENGER (UserID, PassengerName, Age, Gender) VALUES (?, ?, ?, ?)");
+                mysqli_stmt_bind_param($stmt, "isis", $user_id, $passenger_name, $age, $gender);
+                if (mysqli_stmt_execute($stmt)) {
+                    $success_msg = "Passenger added successfully!";
+                } else {
+                    error_log("Add passenger failed: " . mysqli_stmt_error($stmt));
+                    $error_msg = "Error adding passenger. Please try again.";
+                }
+                mysqli_stmt_close($stmt);
             }
         }
 
-        // Build summary message
-        $success_list = array();
-        $error_list = array();
-        foreach ($results as $r) {
-            if (isset($r['status']) && $r['status'] === 'ERROR') {
-                $error_list[] = 'PID ' . $r['pid'] . ': ' . $r['error'];
+        if (isset($_POST['edit_passenger'])) {
+            $passenger_id = (int)($_POST['passenger_id'] ?? 0);
+            $passenger_name = trim((string)($_POST['passenger_name'] ?? ''));
+            $age = (int)($_POST['age'] ?? 0);
+            $gender = (string)($_POST['gender'] ?? '');
+
+            if ($passenger_id <= 0 || $passenger_name === '' || $age < 1 || $age > 120 || !in_array($gender, $valid_genders, true)) {
+                $error_msg = "Please enter valid passenger details.";
             } else {
-                $success_list[] = 'PID ' . $r['pid'] . ' (' . $r['status'] . ')';
+                $stmt = mysqli_prepare($conn, "UPDATE PASSENGER SET PassengerName = ?, Age = ?, Gender = ? WHERE PassengerID = ? AND UserID = ?");
+                mysqli_stmt_bind_param($stmt, "sisii", $passenger_name, $age, $gender, $passenger_id, $user_id);
+                if (mysqli_stmt_execute($stmt)) {
+                    $success_msg = "Passenger updated successfully!";
+                } else {
+                    error_log("Edit passenger failed: " . mysqli_stmt_error($stmt));
+                    $error_msg = "Error updating passenger. Please try again.";
+                }
+                mysqli_stmt_close($stmt);
             }
         }
 
-        if (count($success_list) > 0) {
-            $success_msg = 'Tickets created: ' . implode(', ', $success_list);
+        if (isset($_POST['delete_passenger'])) {
+            $passenger_id = (int)($_POST['passenger_id'] ?? 0);
+            if ($passenger_id > 0) {
+                $stmt = mysqli_prepare($conn, "DELETE FROM PASSENGER WHERE PassengerID = ? AND UserID = ?");
+                mysqli_stmt_bind_param($stmt, "ii", $passenger_id, $user_id);
+                if (mysqli_stmt_execute($stmt)) {
+                    $success_msg = "Passenger deleted successfully!";
+                } else {
+                    error_log("Delete passenger failed: " . mysqli_stmt_error($stmt));
+                    $error_msg = "Error deleting passenger. Please try again.";
+                }
+                mysqli_stmt_close($stmt);
+            }
         }
-        if (count($error_list) > 0) {
-            $error_msg = 'Errors: ' . implode('; ', $error_list);
+
+        if (isset($_POST['book_ticket'])) {
+            $train_id = (int)($_POST['train_id'] ?? 0);
+            $selected = $_POST['passenger_id'] ?? array();
+            $passenger_ids = is_array($selected) ? $selected : array($selected);
+
+            $tstmt = mysqli_prepare($conn, "SELECT * FROM TRAIN WHERE TrainID = ?");
+            mysqli_stmt_bind_param($tstmt, "i", $train_id);
+            mysqli_stmt_execute($tstmt);
+            $train_result = mysqli_stmt_get_result($tstmt);
+            $train = $train_result ? mysqli_fetch_assoc($train_result) : null;
+            mysqli_stmt_close($tstmt);
+
+            if (!$train) {
+                $error_msg = 'Train not found.';
+            } else {
+                $bstmt = mysqli_prepare($conn, "SELECT COUNT(*) as booked FROM TICKET WHERE TrainID = ? AND Status = 'CNF'");
+                mysqli_stmt_bind_param($bstmt, "i", $train_id);
+                mysqli_stmt_execute($bstmt);
+                $booked_result = mysqli_stmt_get_result($bstmt);
+                $booked = $booked_result ? mysqli_fetch_assoc($booked_result) : array('booked' => 0);
+                mysqli_stmt_close($bstmt);
+                $booked_count = (int)$booked['booked'];
+
+                $booking_date = date('Y-m-d');
+                $own_stmt = mysqli_prepare($conn, "SELECT PassengerID FROM PASSENGER WHERE PassengerID = ? AND UserID = ? LIMIT 1");
+                $ins_stmt = mysqli_prepare($conn, "INSERT INTO TICKET (UserID, TrainID, PassengerID, Status, BookingDate, Fare) VALUES (?, ?, ?, ?, ?, ?)");
+
+                $results = array();
+                foreach ($passenger_ids as $pid) {
+                    $pid = (int)$pid;
+                    mysqli_stmt_bind_param($own_stmt, "ii", $pid, $user_id);
+                    mysqli_stmt_execute($own_stmt);
+                    $own_res = mysqli_stmt_get_result($own_stmt);
+                    if (!$own_res || mysqli_num_rows($own_res) === 0) {
+                        $results[] = array('pid' => $pid, 'status' => 'ERROR', 'error' => 'Invalid passenger');
+                        continue;
+                    }
+
+                    if ($booked_count < (int)$train['TotalSeats']) {
+                        $status = 'CNF';
+                        $fare = (float)$train['Fare'];
+                        $booked_count++;
+                    } else {
+                        $status = 'WTL';
+                        $fare = 0.0;
+                    }
+
+                    mysqli_stmt_bind_param($ins_stmt, "iiissd", $user_id, $train_id, $pid, $status, $booking_date, $fare);
+                    if (mysqli_stmt_execute($ins_stmt)) {
+                        $results[] = array('pid' => $pid, 'status' => $status);
+                    } else {
+                        error_log("Booking insert failed: " . mysqli_stmt_error($ins_stmt));
+                        $results[] = array('pid' => $pid, 'status' => 'ERROR', 'error' => 'Could not create ticket');
+                    }
+                }
+                mysqli_stmt_close($own_stmt);
+                mysqli_stmt_close($ins_stmt);
+
+                $success_list = array();
+                $error_list = array();
+                foreach ($results as $r) {
+                    if ($r['status'] === 'ERROR') {
+                        $error_list[] = 'PID ' . $r['pid'] . ': ' . $r['error'];
+                    } else {
+                        $success_list[] = 'PID ' . $r['pid'] . ' (' . $r['status'] . ')';
+                    }
+                }
+
+                if (count($success_list) > 0) {
+                    $success_msg = 'Tickets created: ' . implode(', ', $success_list);
+                }
+                if (count($error_list) > 0) {
+                    $error_msg = 'Errors: ' . implode('; ', $error_list);
+                }
+            }
         }
     }
 }
 
 // Get user's passengers
-$passengers_query = "SELECT * FROM PASSENGER WHERE UserID = $user_id ORDER BY PassengerID DESC";
-$passengers_result = mysqli_query($conn, $passengers_query);
+$pstmt = mysqli_prepare($conn, "SELECT * FROM PASSENGER WHERE UserID = ? ORDER BY PassengerID DESC");
+mysqli_stmt_bind_param($pstmt, "i", $user_id);
+mysqli_stmt_execute($pstmt);
+$passengers_result = mysqli_stmt_get_result($pstmt);
+mysqli_stmt_close($pstmt);
 
 // Build trains query with optional filters from GET params (source/destination)
 $trains_query = "SELECT * FROM TRAIN";
 $filters = array();
+$types = '';
+$params = array();
 if (!empty($_GET['source'])) {
-    $src = mysqli_real_escape_string($conn, $_GET['source']);
-    $filters[] = "FromStation = '$src'";
+    $filters[] = "FromStation = ?";
+    $types .= 's';
+    $params[] = (string)$_GET['source'];
 }
 if (!empty($_GET['destination'])) {
-    $dst = mysqli_real_escape_string($conn, $_GET['destination']);
-    $filters[] = "ToStation = '$dst'";
+    $filters[] = "ToStation = ?";
+    $types .= 's';
+    $params[] = (string)$_GET['destination'];
 }
 if (count($filters) > 0) {
     $trains_query .= ' WHERE ' . implode(' AND ', $filters);
 }
 $trains_query .= ' ORDER BY TrainNumber';
-$trains_result = mysqli_query($conn, $trains_query);
+$trstmt = mysqli_prepare($conn, $trains_query);
+if ($types !== '') {
+    mysqli_stmt_bind_param($trstmt, $types, ...$params);
+}
+mysqli_stmt_execute($trstmt);
+$trains_result = mysqli_stmt_get_result($trstmt);
+mysqli_stmt_close($trstmt);
 
 // Get user's bookings
-$bookings_query = "SELECT t.TicketID, p.PassengerName, tr.TrainNumber, tr.TrainName, tr.FromStation, 
-                          tr.ToStation, t.Status, t.BookingDate, t.Fare
-                   FROM TICKET t 
-                   JOIN PASSENGER p ON t.PassengerID = p.PassengerID
-                   JOIN TRAIN tr ON t.TrainID = tr.TrainID
-                   WHERE t.UserID = $user_id
-                   ORDER BY t.BookingDate DESC";
-$bookings_result = mysqli_query($conn, $bookings_query);
+$bkstmt = mysqli_prepare(
+    $conn,
+    "SELECT t.TicketID, p.PassengerName, tr.TrainNumber, tr.TrainName, tr.FromStation,
+            tr.ToStation, t.Status, t.BookingDate, t.Fare
+     FROM TICKET t
+     JOIN PASSENGER p ON t.PassengerID = p.PassengerID
+     JOIN TRAIN tr ON t.TrainID = tr.TrainID
+     WHERE t.UserID = ?
+     ORDER BY t.BookingDate DESC"
+);
+mysqli_stmt_bind_param($bkstmt, "i", $user_id);
+mysqli_stmt_execute($bkstmt);
+$bookings_result = mysqli_stmt_get_result($bkstmt);
+mysqli_stmt_close($bkstmt);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -503,6 +563,7 @@ $bookings_result = mysqli_query($conn, $bookings_query);
                 <div class="form-section">
                     <h3 style="margin-top: 0; color: #0066cc;">Add New Passenger</h3>
                     <form method="POST" action="">
+                        <?php echo csrf_field(); ?>
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="passenger_name">Passenger Name</label>
@@ -538,8 +599,7 @@ $bookings_result = mysqli_query($conn, $bookings_query);
                     </thead>
                     <tbody>
                         <?php
-                        $passengers_result = mysqli_query($conn, "SELECT * FROM PASSENGER WHERE UserID = $user_id ORDER BY PassengerID DESC");
-                        if (mysqli_num_rows($passengers_result) > 0) {
+                        if ($passengers_result && mysqli_num_rows($passengers_result) > 0) {
                             while ($passenger = mysqli_fetch_assoc($passengers_result)) {
                                 echo '<tr>';
                                 echo '<td>' . htmlspecialchars($passenger['PassengerName']) . '</td>';
@@ -547,9 +607,10 @@ $bookings_result = mysqli_query($conn, $bookings_query);
                                 echo '<td>' . htmlspecialchars($passenger['Gender']) . '</td>';
                                 echo '<td>';
                                 echo '<div class="action-buttons">';
-                                echo '<button class="btn btn-edit" onclick="editPassenger(' . $passenger['PassengerID'] . ', \'' . addslashes($passenger['PassengerName']) . '\', ' . $passenger['Age'] . ', \'' . $passenger['Gender'] . '\')">Edit</button>';
+                                echo '<button class="btn btn-edit" onclick="editPassenger(' . (int)$passenger['PassengerID'] . ', ' . js_arg($passenger['PassengerName']) . ', ' . (int)$passenger['Age'] . ', ' . js_arg($passenger['Gender']) . ')">Edit</button>';
                                 echo '<form method="POST" action="" style="display: inline;">';
-                                echo '<input type="hidden" name="passenger_id" value="' . $passenger['PassengerID'] . '">';
+                                echo csrf_field();
+                                echo '<input type="hidden" name="passenger_id" value="' . (int)$passenger['PassengerID'] . '">';
                                 echo '<button type="submit" name="delete_passenger" class="btn btn-delete" onclick="return confirm(\'Are you sure?\')">Delete</button>';
                                 echo '</form>';
                                 echo '</div>';
@@ -655,8 +716,7 @@ $bookings_result = mysqli_query($conn, $bookings_query);
                     </thead>
                     <tbody>
                         <?php
-                        $bookings_result = mysqli_query($conn, $bookings_query);
-                        if (mysqli_num_rows($bookings_result) > 0) {
+                        if ($bookings_result && mysqli_num_rows($bookings_result) > 0) {
                             while ($booking = mysqli_fetch_assoc($bookings_result)) {
                                 $status_class = $booking['Status'] == 'CNF' ? 'status-cnf' : 'status-wtl';
                                 echo '<tr>';
@@ -708,6 +768,7 @@ $bookings_result = mysqli_query($conn, $bookings_query);
         <div style="background: white; padding: 30px; border-radius: 8px; width: 90%; max-width: 500px;">
             <h3 style="margin-top: 0; color: #0066cc;">Edit Passenger</h3>
             <form method="POST" action="">
+                <?php echo csrf_field(); ?>
                 <input type="hidden" id="edit_passenger_id" name="passenger_id">
                 <div class="form-group">
                     <label for="edit_passenger_name">Passenger Name</label>
@@ -739,14 +800,17 @@ $bookings_result = mysqli_query($conn, $bookings_query);
             <h3 style="margin-top: 0; color: #0066cc;">Book Ticket</h3>
             <p id="train-info" style="color: #666; margin-bottom: 20px;"></p>
                 <form method="POST" action="">
+                <?php echo csrf_field(); ?>
                 <input type="hidden" id="book_train_id" name="train_id">
                 <div class="form-group">
                     <label for="book_passenger_id">Select Passenger(s)</label>
                     <select id="book_passenger_id" name="passenger_id[]" multiple size="4" required>
                         <?php
-                        $passengers_result = mysqli_query($conn, "SELECT * FROM PASSENGER WHERE UserID = $user_id");
-                        while ($passenger = mysqli_fetch_assoc($passengers_result)) {
-                            echo '<option value="' . $passenger['PassengerID'] . '">' . htmlspecialchars($passenger['PassengerName']) . '</option>';
+                        if ($passengers_result && mysqli_num_rows($passengers_result) > 0) {
+                            mysqli_data_seek($passengers_result, 0);
+                            while ($passenger = mysqli_fetch_assoc($passengers_result)) {
+                                echo '<option value="' . (int)$passenger['PassengerID'] . '">' . htmlspecialchars($passenger['PassengerName']) . '</option>';
+                            }
                         }
                         ?>
                     </select>

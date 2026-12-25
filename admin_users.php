@@ -1,27 +1,54 @@
 <?php
-session_start();
+require_once 'security.php';
 // Admin-only page to manage users
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'admin') {
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header('Location: index.php');
     exit();
 }
 
 require_once 'db.php';
 
+$success_msg = '';
+$error_msg = '';
+
 // Handle role update (promote/demote) and delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['update_role'])) {
-        $uid = (int)$_POST['user_id'];
-        $role = ($_POST['role'] === 'admin') ? 'admin' : 'user';
-        mysqli_query($conn, "UPDATE USERS SET Role='".mysqli_real_escape_string($conn,$role)."' WHERE UserID=$uid");
-    }
-    if (isset($_POST['delete_user'])) {
-        $uid = (int)$_POST['user_id'];
-        mysqli_query($conn, "DELETE FROM USERS WHERE UserID=$uid");
+    if (!verify_csrf()) {
+        $error_msg = 'Invalid request. Please refresh and try again.';
+    } else {
+        if (isset($_POST['update_role'])) {
+            $uid = (int)($_POST['user_id'] ?? 0);
+            $role = (($_POST['role'] ?? '') === 'admin') ? 'admin' : 'user';
+            if ($uid > 0) {
+                $stmt = mysqli_prepare($conn, "UPDATE USERS SET Role = ? WHERE UserID = ?");
+                mysqli_stmt_bind_param($stmt, "si", $role, $uid);
+                if (mysqli_stmt_execute($stmt)) {
+                    $success_msg = 'User role updated.';
+                } else {
+                    error_log("Update role failed: " . mysqli_stmt_error($stmt));
+                    $error_msg = 'Error updating user role.';
+                }
+                mysqli_stmt_close($stmt);
+            }
+        }
+        if (isset($_POST['delete_user'])) {
+            $uid = (int)($_POST['user_id'] ?? 0);
+            if ($uid > 0) {
+                $stmt = mysqli_prepare($conn, "DELETE FROM USERS WHERE UserID = ?");
+                mysqli_stmt_bind_param($stmt, "i", $uid);
+                if (mysqli_stmt_execute($stmt)) {
+                    $success_msg = 'User deleted.';
+                } else {
+                    error_log("Delete user failed: " . mysqli_stmt_error($stmt));
+                    $error_msg = 'Error deleting user.';
+                }
+                mysqli_stmt_close($stmt);
+            }
+        }
     }
 }
 
-$users = mysqli_query($conn, "SELECT * FROM USERS ORDER BY UserID DESC");
+$users = mysqli_query($conn, "SELECT UserID, Name, Email, Phone, Role FROM USERS ORDER BY UserID DESC");
 ?>
 <!DOCTYPE html>
 <html>
@@ -34,6 +61,8 @@ $users = mysqli_query($conn, "SELECT * FROM USERS ORDER BY UserID DESC");
 <body>
     <div class="container">
         <h2>Manage Users</h2>
+        <?php if ($success_msg): ?><div class="alert alert-success"><?php echo htmlspecialchars($success_msg); ?></div><?php endif; ?>
+        <?php if ($error_msg): ?><div class="alert alert-error"><?php echo htmlspecialchars($error_msg); ?></div><?php endif; ?>
         <div class="table-responsive">
             <table class="table">
                 <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Actions</th></tr></thead>
@@ -48,11 +77,13 @@ $users = mysqli_query($conn, "SELECT * FROM USERS ORDER BY UserID DESC");
                         echo '<td>'.htmlspecialchars($u['Role']).'</td>';
                         echo '<td>';
                         echo '<form method="POST" class="action-form" style="margin-right:8px;">';
+                        echo csrf_field();
                         echo '<input type="hidden" name="user_id" value="'.(int)$u['UserID'].'">';
-                        echo '<select name="role"><option value="user">user</option><option value="admin">admin</option></select>';
+                        echo '<select name="role"><option value="user"'.($u['Role']==='user'?' selected':'').'>user</option><option value="admin"'.($u['Role']==='admin'?' selected':'').'>admin</option></select>';
                         echo '<button class="btn btn-primary" name="update_role" type="submit">Update Role</button>';
                         echo '</form>';
                         echo '<form method="POST" class="action-form">';
+                        echo csrf_field();
                         echo '<input type="hidden" name="user_id" value="'.(int)$u['UserID'].'">';
                         echo '<button class="btn btn-delete" name="delete_user" onclick="return confirm(\'Delete user?\')">Delete</button>';
                         echo '</form>';

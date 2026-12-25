@@ -1,6 +1,6 @@
 <?php
-session_start();
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'admin') {
+require_once 'security.php';
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header('Location: index.php');
     exit();
 }
@@ -11,17 +11,21 @@ $success_msg = '';
 $error_msg = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['set_status'])) {
-        $train_id = (int)$_POST['train_id'];
-        $status = mysqli_real_escape_string($conn, $_POST['status']);
-        if ($train_id>0 && in_array($status, ['CNF','WTL','RJD'])) {
-            // Update all tickets for this train to the new status
-            $up = "UPDATE TICKET SET Status='$status' WHERE TrainID=$train_id";
-            if (mysqli_query($conn,$up)) {
+    if (!verify_csrf()) {
+        $error_msg = 'Invalid request. Please refresh and try again.';
+    } elseif (isset($_POST['set_status'])) {
+        $train_id = (int)($_POST['train_id'] ?? 0);
+        $status = (string)($_POST['status'] ?? '');
+        if ($train_id > 0 && in_array($status, ['CNF', 'WTL', 'RJD'], true)) {
+            $stmt = mysqli_prepare($conn, "UPDATE TICKET SET Status = ? WHERE TrainID = ?");
+            mysqli_stmt_bind_param($stmt, "si", $status, $train_id);
+            if (mysqli_stmt_execute($stmt)) {
                 $success_msg = 'Status set and bookings updated.';
             } else {
-                $error_msg = 'Failed to update tickets: '.mysqli_error($conn);
+                error_log("Update ticket status failed: " . mysqli_stmt_error($stmt));
+                $error_msg = 'Failed to update tickets. Please try again.';
             }
+            mysqli_stmt_close($stmt);
         } else {
             $error_msg = 'Invalid train or status.';
         }
@@ -52,6 +56,7 @@ $statuses = mysqli_query($conn, "SELECT tr.TrainNumber, t.Status, MAX(t.CreatedA
 
         <div class="form-section">
             <form method="POST" action="">
+                <?php echo csrf_field(); ?>
                 <div class="form-row">
                     <div class="form-group">
                         <label for="train_id">Select Train</label>

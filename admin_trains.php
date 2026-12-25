@@ -1,45 +1,73 @@
 <?php
-session_start();
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'admin') {
+require_once 'security.php';
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header('Location: index.php');
     exit();
 }
 
 require_once 'db.php';
 
-// Ensure arrival/departure columns exist (safe to run on MySQL 8+)
-mysqli_query($conn, "ALTER TABLE TRAIN ADD COLUMN IF NOT EXISTS ArrivalTime TIME NULL, ADD COLUMN IF NOT EXISTS DepartureTime TIME NULL");
-
 $success_msg = '';
 $error_msg = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['add_train'])) {
-        $train_number = mysqli_real_escape_string($conn, $_POST['train_number']);
-        $train_name = mysqli_real_escape_string($conn, $_POST['train_name']);
-        $from_station = mysqli_real_escape_string($conn, $_POST['from_station']);
-        $to_station = mysqli_real_escape_string($conn, $_POST['to_station']);
-        $departure_time = isset($_POST['departure_time']) ? mysqli_real_escape_string($conn, $_POST['departure_time']) : null;
-        $arrival_time = isset($_POST['arrival_time']) ? mysqli_real_escape_string($conn, $_POST['arrival_time']) : null;
-        $total_seats = (int)$_POST['total_seats'];
-        $fare = (float)$_POST['fare'];
-        $q = "INSERT INTO TRAIN (TrainNumber, TrainName, FromStation, ToStation, TotalSeats, Fare, DepartureTime, ArrivalTime) VALUES ('$train_number','$train_name','$from_station','$to_station',$total_seats,$fare," . ($departure_time!==null?"'".$departure_time."'":'NULL') . "," . ($arrival_time!==null?"'".$arrival_time."'":'NULL') . ")";
-        if (mysqli_query($conn, $q)) $success_msg = 'Train added.'; else $error_msg = 'Error: '.mysqli_error($conn);
-    }
-    if (isset($_POST['edit_train'])) {
-        $tid = (int)$_POST['train_id'];
-        $tname = mysqli_real_escape_string($conn, $_POST['train_name']);
-        $departure_time = isset($_POST['departure_time']) ? mysqli_real_escape_string($conn, $_POST['departure_time']) : null;
-        $arrival_time = isset($_POST['arrival_time']) ? mysqli_real_escape_string($conn, $_POST['arrival_time']) : null;
-        $seats = (int)$_POST['total_seats'];
-        $fare = (float)$_POST['fare'];
-        $q = "UPDATE TRAIN SET TrainName='$tname', TotalSeats=$seats, Fare=$fare, DepartureTime=" . ($departure_time!==null?"'".$departure_time."'":'NULL') . ", ArrivalTime=" . ($arrival_time!==null?"'".$arrival_time."'":'NULL') . " WHERE TrainID=$tid";
-        if (mysqli_query($conn, $q)) $success_msg = 'Train updated.'; else $error_msg = 'Error: '.mysqli_error($conn);
-    }
-    if (isset($_POST['delete_train'])) {
-        $tid = (int)$_POST['train_id'];
-        $q = "DELETE FROM TRAIN WHERE TrainID=$tid";
-        if (mysqli_query($conn, $q)) $success_msg = 'Train deleted.'; else $error_msg = 'Error: '.mysqli_error($conn);
+    if (!verify_csrf()) {
+        $error_msg = 'Invalid request. Please refresh and try again.';
+    } else {
+        if (isset($_POST['add_train'])) {
+            $train_number = trim((string)($_POST['train_number'] ?? ''));
+            $train_name = trim((string)($_POST['train_name'] ?? ''));
+            $from_station = trim((string)($_POST['from_station'] ?? ''));
+            $to_station = trim((string)($_POST['to_station'] ?? ''));
+            $departure_time = trim((string)($_POST['departure_time'] ?? ''));
+            $arrival_time = trim((string)($_POST['arrival_time'] ?? ''));
+            $departure_time = $departure_time !== '' ? $departure_time : null;
+            $arrival_time = $arrival_time !== '' ? $arrival_time : null;
+            $total_seats = (int)($_POST['total_seats'] ?? 0);
+            $fare = (float)($_POST['fare'] ?? 0);
+
+            $stmt = mysqli_prepare($conn, "INSERT INTO TRAIN (TrainNumber, TrainName, FromStation, ToStation, TotalSeats, Fare, DepartureTime, ArrivalTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            mysqli_stmt_bind_param($stmt, "ssssidss", $train_number, $train_name, $from_station, $to_station, $total_seats, $fare, $departure_time, $arrival_time);
+            if (mysqli_stmt_execute($stmt)) {
+                $success_msg = 'Train added.';
+            } else {
+                error_log("Add train failed: " . mysqli_stmt_error($stmt));
+                $error_msg = 'Error adding train. Check train number and selected stations.';
+            }
+            mysqli_stmt_close($stmt);
+        }
+        if (isset($_POST['edit_train'])) {
+            $tid = (int)($_POST['train_id'] ?? 0);
+            $tname = trim((string)($_POST['train_name'] ?? ''));
+            $departure_time = trim((string)($_POST['departure_time'] ?? ''));
+            $arrival_time = trim((string)($_POST['arrival_time'] ?? ''));
+            $departure_time = $departure_time !== '' ? $departure_time : null;
+            $arrival_time = $arrival_time !== '' ? $arrival_time : null;
+            $seats = (int)($_POST['total_seats'] ?? 0);
+            $fare = (float)($_POST['fare'] ?? 0);
+
+            $stmt = mysqli_prepare($conn, "UPDATE TRAIN SET TrainName = ?, TotalSeats = ?, Fare = ?, DepartureTime = ?, ArrivalTime = ? WHERE TrainID = ?");
+            mysqli_stmt_bind_param($stmt, "sidssi", $tname, $seats, $fare, $departure_time, $arrival_time, $tid);
+            if (mysqli_stmt_execute($stmt)) {
+                $success_msg = 'Train updated.';
+            } else {
+                error_log("Edit train failed: " . mysqli_stmt_error($stmt));
+                $error_msg = 'Error updating train.';
+            }
+            mysqli_stmt_close($stmt);
+        }
+        if (isset($_POST['delete_train'])) {
+            $tid = (int)($_POST['train_id'] ?? 0);
+            $stmt = mysqli_prepare($conn, "DELETE FROM TRAIN WHERE TrainID = ?");
+            mysqli_stmt_bind_param($stmt, "i", $tid);
+            if (mysqli_stmt_execute($stmt)) {
+                $success_msg = 'Train deleted.';
+            } else {
+                error_log("Delete train failed: " . mysqli_stmt_error($stmt));
+                $error_msg = 'Error deleting train.';
+            }
+            mysqli_stmt_close($stmt);
+        }
     }
 }
 
@@ -63,6 +91,7 @@ $trains = mysqli_query($conn, "SELECT * FROM TRAIN ORDER BY TrainNumber");
 
             <h3>Add Train</h3>
             <form method="POST" action="">
+                <?php echo csrf_field(); ?>
                 <div class="form-grid">
                     <div class="form-group">
                         <label>Train Number</label>
@@ -119,8 +148,8 @@ $trains = mysqli_query($conn, "SELECT * FROM TRAIN ORDER BY TrainNumber");
                             echo '<td>'.htmlspecialchars($t['TotalSeats']).'</td>';
                             echo '<td>₹'.htmlspecialchars($t['Fare']).'</td>';
                             echo '<td><div class="action-buttons">';
-                            echo '<button class="btn btn-small btn-primary" onclick="openEdit('.$t['TrainID'].',\''.addslashes($t['TrainName']).'\','.$t['TotalSeats'].','.$t['Fare'].')">Edit</button>';
-                            echo '<form method="POST" style="display:inline;margin-left:8px;"><input type="hidden" name="train_id" value="'.$t['TrainID'].'"><button class="btn btn-small btn-danger" name="delete_train" onclick="return confirm(\'Delete train?\')">Delete</button></form>';
+                            echo '<button class="btn btn-small btn-primary" onclick="openEdit('.(int)$t['TrainID'].','.js_arg($t['TrainName']).','.(int)$t['TotalSeats'].','.(float)$t['Fare'].','.js_arg($t['DepartureTime'] ?? '').','.js_arg($t['ArrivalTime'] ?? '').')">Edit</button>';
+                            echo '<form method="POST" style="display:inline;margin-left:8px;">'.csrf_field().'<input type="hidden" name="train_id" value="'.(int)$t['TrainID'].'"><button class="btn btn-small btn-danger" name="delete_train" onclick="return confirm(\'Delete train?\')">Delete</button></form>';
                             echo '</div></td>';
                             echo '</tr>'; } } else { echo '<tr><td colspan="7">No trains</td></tr>'; } ?>
                     </tbody>
@@ -135,6 +164,7 @@ $trains = mysqli_query($conn, "SELECT * FROM TRAIN ORDER BY TrainNumber");
         <div class="modal-content">
             <h2>Edit Train</h2>
             <form method="POST" action="">
+                <?php echo csrf_field(); ?>
                 <input type="hidden" id="edit_tid" name="train_id">
                 <div class="form-grid">
                     <div class="form-group"><label>Name</label><input id="edit_tname" name="train_name"></div>
@@ -149,7 +179,7 @@ $trains = mysqli_query($conn, "SELECT * FROM TRAIN ORDER BY TrainNumber");
     </div>
 
     <script>
-    function openEdit(id,name,seats,fare){document.getElementById('edit_tid').value=id;document.getElementById('edit_tname').value=name;document.getElementById('edit_seats').value=seats;document.getElementById('edit_fare').value=fare;document.getElementById('editTrainModal').style.display='flex';}
+    function openEdit(id,name,seats,fare,deptime,arrtime){document.getElementById('edit_tid').value=id;document.getElementById('edit_tname').value=name;document.getElementById('edit_seats').value=seats;document.getElementById('edit_fare').value=fare;document.getElementById('edit_departure').value=deptime||'';document.getElementById('edit_arrival').value=arrtime||'';document.getElementById('editTrainModal').style.display='flex';}
     function closeEdit(){document.getElementById('editTrainModal').style.display='none';}
     </script>
 </body>

@@ -1,7 +1,7 @@
 <?php
-session_start();
+require_once 'security.php';
 // Simple search page reusing user session
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'user') {
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'user') {
     header('Location: index.php');
     exit();
 }
@@ -11,19 +11,30 @@ require_once 'db.php';
 $stations_result = mysqli_query($conn, "SELECT DISTINCT StationName FROM STATION ORDER BY StationName");
 
 $filters = array();
+$types = '';
+$params = array();
 if (!empty($_GET['source'])) {
-    $src = mysqli_real_escape_string($conn, $_GET['source']);
-    $filters[] = "FromStation = '$src'";
+    $filters[] = "FromStation = ?";
+    $types .= 's';
+    $params[] = (string)$_GET['source'];
 }
 if (!empty($_GET['destination'])) {
-    $dst = mysqli_real_escape_string($conn, $_GET['destination']);
-    $filters[] = "ToStation = '$dst'";
+    $filters[] = "ToStation = ?";
+    $types .= 's';
+    $params[] = (string)$_GET['destination'];
 }
 
 $trains_query = "SELECT * FROM TRAIN";
 if (count($filters) > 0) $trains_query .= ' WHERE ' . implode(' AND ', $filters);
 $trains_query .= ' ORDER BY TrainNumber';
-$trains_result = mysqli_query($conn, $trains_query);
+
+$stmt = mysqli_prepare($conn, $trains_query);
+if ($types !== '') {
+    mysqli_stmt_bind_param($stmt, $types, ...$params);
+}
+mysqli_stmt_execute($stmt);
+$trains_result = mysqli_stmt_get_result($stmt);
+mysqli_stmt_close($stmt);
 ?>
 <!DOCTYPE html>
 <html>
