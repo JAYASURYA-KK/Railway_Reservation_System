@@ -9,8 +9,8 @@ A complete train reservation and booking management system built with **PHP, MyS
 
 | Layer      | Technology                        |
 |------------|-----------------------------------|
-| Backend    | PHP 7.4+                          |
-| Database   | MySQL (hosted on **Aiven.io**)    |
+| Backend    | PHP 8.2                           |
+| Database   | MySQL-compatible (**TiDB Cloud Starter** — free tier) |
 | Frontend   | HTML, CSS, JavaScript                     |
 
 ---
@@ -104,11 +104,51 @@ All tables are in **BCNF (Boyce-Codd Normal Form)** with proper foreign key rela
 
 ---
 
+## ☁️ Cloud Database Setup (TiDB Cloud Starter — Free, No Credit Card)
+
+This project connects to a MySQL-compatible **TiDB Cloud Starter** database (migrated from Aiven free trial) using PHP `mysqli` with TLS/SSL via [`db.php`](./db.php).
+
+### Database Details
+| Field | Value |
+|-------|-------|
+| Provider | [TiDB Cloud Starter](https://tidbcloud.com/) (`$0` free tier, no credit card) |
+| Database Name | `train_booking` |
+| Port | `4000` |
+| Connection Type | `Public` (with TLS/SSL) |
+| CA Certificate (Render / Debian) | `/etc/ssl/certs/ca-certificates.crt` |
+
+### Setup Steps
+1. **Create a free cluster** at [tidbcloud.com](https://tidbcloud.com/) → choose **Starter** (`$0` spending limit) and select a region close to your Render service.
+2. **Create the database & tables** in TiDB Cloud **SQL Editor**:
+   - First run:
+     ```sql
+     CREATE DATABASE IF NOT EXISTS train_booking;
+     ```
+   - Select **`train_booking`** from the database dropdown in the SQL Editor, then paste and run lines `6–132` of [`schema.sql`](./schema.sql) (from `DROP TABLE IF EXISTS TSTATUS;` through the last `CREATE INDEX`).
+   - Verify all 6 tables exist:
+     ```sql
+     SHOW TABLES FROM train_booking;
+     ```
+     Expected: `PASSENGER`, `STATION`, `TICKET`, `TRAIN`, `TSTATUS`, `USERS`.
+3. **Get public connection credentials:** Click **Connect** on your cluster → set **Connection Type** to **`Public`**, OS to **`Debian/Ubuntu/Arch`**, and click **Generate Password** (save it immediately).
+4. **Set environment variables on Render** (Dashboard → your service → **Environment**):
+   | Variable | Value |
+   |----------|-------|
+   | `DB_HOST` | Your TiDB public host (e.g. `gateway01.<region>.prod.aws.tidbcloud.com`) |
+   | `DB_PORT` | `4000` |
+   | `DB_USER` | Your TiDB username including prefix (e.g. `<prefix>.root`) |
+   | `DB_PASS` | Your generated TiDB password |
+   | `DB_NAME` | `train_booking` |
+   *(Optional: `DB_SSL_CA` can override the default CA bundle path `/etc/ssl/certs/ca-certificates.crt`.)*
+5. **Deploy & test:** Save changes on Render and open the live app URL. The first query after idle time may take 1–2 seconds as TiDB Cloud Starter wakes from scale-to-zero.
+
+---
+
 ## 🚀 Local Setup
 
 ### Prerequisites
-- PHP 7.4 or higher
-- MySQL / MariaDB server
+- PHP 7.4+ (PHP 8.2 used in [`Dockerfile`](./Dockerfile))
+- MySQL / MariaDB server (or a TiDB Cloud Starter cluster)
 - Apache / Nginx (or built-in PHP server)
 - Modern web browser
 
@@ -124,16 +164,18 @@ All tables are in **BCNF (Boyce-Codd Normal Form)** with proper foreign key rela
    ```bash
    mysql -u root -p < schema.sql
    ```
+   *(Database name created: `train_booking`.)*
 
-3. **Configure the database connection**
+3. **Set database environment variables**
 
-   Update the DB credentials in every PHP file that connects to MySQL (e.g., `index.php`, `signup.php`, `admin_dashboard.php`, `user_dashboard.php`, etc.):
+   All PHP files connect through [`db.php`](./db.php), which reads these environment variables:
 
-   ```php
-   $servername = "localhost";
-   $username   = "root";
-   $password   = "your_password";
-   $dbname     = "train_booking";
+   ```bash
+   DB_HOST=your_host
+   DB_PORT=4000
+   DB_USER=your_username
+   DB_PASS=your_password
+   DB_NAME=train_booking
    ```
 
 4. **Start the server**
