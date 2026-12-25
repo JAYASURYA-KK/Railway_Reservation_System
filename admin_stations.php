@@ -1,6 +1,6 @@
 <?php
-require_once 'security.php';
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
+session_start();
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'admin') {
     header('Location: index.php');
     exit();
 }
@@ -11,58 +11,19 @@ $success_msg = '';
 $error_msg = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!verify_csrf()) {
-        $error_msg = 'Invalid request. Please refresh and try again.';
-    } else {
-        if (isset($_POST['add_station'])) {
-            $name = trim((string)($_POST['station_name'] ?? ''));
-            $city = trim((string)($_POST['city'] ?? ''));
-            $state = trim((string)($_POST['state'] ?? ''));
-            if ($name === '') {
-                $error_msg = 'Station name required.';
-            } else {
-                $stmt = mysqli_prepare($conn, "INSERT INTO STATION (StationName, City, State) VALUES (?, ?, ?)");
-                mysqli_stmt_bind_param($stmt, "sss", $name, $city, $state);
-                if (mysqli_stmt_execute($stmt)) {
-                    $success_msg = 'Station added.';
-                } else {
-                    error_log("Add station failed: " . mysqli_stmt_error($stmt));
-                    $error_msg = 'Error adding station. Please check for duplicate names.';
-                }
-                mysqli_stmt_close($stmt);
-            }
-        }
-        if (isset($_POST['edit_station'])) {
-            $id = (int)($_POST['station_id'] ?? 0);
-            $name = trim((string)($_POST['station_name'] ?? ''));
-            $city = trim((string)($_POST['city'] ?? ''));
-            $state = trim((string)($_POST['state'] ?? ''));
-            if ($id > 0 && $name !== '') {
-                $stmt = mysqli_prepare($conn, "UPDATE STATION SET StationName = ?, City = ?, State = ? WHERE StationID = ?");
-                mysqli_stmt_bind_param($stmt, "sssi", $name, $city, $state, $id);
-                if (mysqli_stmt_execute($stmt)) {
-                    $success_msg = 'Station updated.';
-                } else {
-                    error_log("Edit station failed: " . mysqli_stmt_error($stmt));
-                    $error_msg = 'Error updating station.';
-                }
-                mysqli_stmt_close($stmt);
-            }
-        }
-        if (isset($_POST['delete_station'])) {
-            $id = (int)($_POST['station_id'] ?? 0);
-            if ($id > 0) {
-                $stmt = mysqli_prepare($conn, "DELETE FROM STATION WHERE StationID = ?");
-                mysqli_stmt_bind_param($stmt, "i", $id);
-                if (mysqli_stmt_execute($stmt)) {
-                    $success_msg = 'Station deleted.';
-                } else {
-                    error_log("Delete station failed: " . mysqli_stmt_error($stmt));
-                    $error_msg = 'Error deleting station. It may be used by a train.';
-                }
-                mysqli_stmt_close($stmt);
-            }
-        }
+    if (isset($_POST['add_station'])) {
+        $name = mysqli_real_escape_string($conn, trim($_POST['station_name']));
+        $city = mysqli_real_escape_string($conn, trim($_POST['city']));
+        $state = mysqli_real_escape_string($conn, trim($_POST['state']));
+        if ($name === '') $error_msg = 'Station name required.';
+        else { $q = "INSERT INTO STATION (StationName, City, State) VALUES ('$name','$city','$state')"; if (mysqli_query($conn,$q)) $success_msg='Station added.'; else $error_msg='Error: '.mysqli_error($conn); }
+    }
+    if (isset($_POST['edit_station'])) {
+        $id = (int)$_POST['station_id']; $name = mysqli_real_escape_string($conn, trim($_POST['station_name'])); $city = mysqli_real_escape_string($conn, trim($_POST['city'])); $state = mysqli_real_escape_string($conn, trim($_POST['state']));
+        if ($id>0 && $name!=='') { $q = "UPDATE STATION SET StationName='$name', City='$city', State='$state' WHERE StationID=$id"; if (mysqli_query($conn,$q)) $success_msg='Station updated.'; else $error_msg='Error: '.mysqli_error($conn); }
+    }
+    if (isset($_POST['delete_station'])) {
+        $id = (int)$_POST['station_id']; if ($id>0) { $q = "DELETE FROM STATION WHERE StationID=$id"; if (mysqli_query($conn,$q)) $success_msg='Station deleted.'; else $error_msg='Error: '.mysqli_error($conn); }
     }
 }
 
@@ -85,7 +46,6 @@ $stations = mysqli_query($conn, "SELECT * FROM STATION ORDER BY StationName");
 
             <h3>Add Station</h3>
             <form method="POST" action="">
-                <?php echo csrf_field(); ?>
                 <div class="form-grid">
                     <div class="form-group"><label>Name</label><input name="station_name" required></div>
                     <div class="form-group"><label>City</label><input name="city"></div>
@@ -99,7 +59,7 @@ $stations = mysqli_query($conn, "SELECT * FROM STATION ORDER BY StationName");
                 <table class="table">
                     <thead><tr><th>ID</th><th>Name</th><th>City</th><th>State</th><th>Actions</th></tr></thead>
                     <tbody>
-                        <?php if ($stations && mysqli_num_rows($stations)>0) { while ($s = mysqli_fetch_assoc($stations)) { echo '<tr>'; echo '<td>'.(int)$s['StationID'].'</td>'; echo '<td>'.htmlspecialchars($s['StationName']).'</td>'; echo '<td>'.htmlspecialchars($s['City']).'</td>'; echo '<td>'.htmlspecialchars($s['State']).'</td>'; echo '<td><div class="action-buttons">'; echo '<button class="btn btn-small btn-primary" onclick="openEdit('.(int)$s['StationID'].','.js_arg($s['StationName']).','.js_arg($s['City']).','.js_arg($s['State']).')">Edit</button>'; echo '<form method="POST" style="display:inline;margin-left:8px;">'.csrf_field().'<input type="hidden" name="station_id" value="'.(int)$s['StationID'].'"><button class="btn btn-small btn-danger" name="delete_station" onclick="return confirm(\'Delete station?\')">Delete</button></form>'; echo '</div></td>'; echo '</tr>'; } } else { echo '<tr><td colspan="5">No stations</td></tr>'; } ?>
+                        <?php if ($stations && mysqli_num_rows($stations)>0) { while ($s = mysqli_fetch_assoc($stations)) { echo '<tr>'; echo '<td>'.$s['StationID'].'</td>'; echo '<td>'.htmlspecialchars($s['StationName']).'</td>'; echo '<td>'.htmlspecialchars($s['City']).'</td>'; echo '<td>'.htmlspecialchars($s['State']).'</td>'; echo '<td><div class="action-buttons">'; echo '<button class="btn btn-small btn-primary" onclick="openEdit('.$s['StationID'].',\''.addslashes($s['StationName']).'\',\''.addslashes($s['City']).'\',\''.addslashes($s['State']).'\')">Edit</button>'; echo '<form method="POST" style="display:inline;margin-left:8px;"><input type="hidden" name="station_id" value="'.$s['StationID'].'"><button class="btn btn-small btn-danger" name="delete_station" onclick="return confirm(\'Delete station?\')">Delete</button></form>'; echo '</div></td>'; echo '</tr>'; } } else { echo '<tr><td colspan="5">No stations</td></tr>'; } ?>
                     </tbody>
                 </table>
             </div>
@@ -112,7 +72,6 @@ $stations = mysqli_query($conn, "SELECT * FROM STATION ORDER BY StationName");
         <div class="modal-content">
             <h2>Edit Station</h2>
             <form method="POST" action="">
-                <?php echo csrf_field(); ?>
                 <input type="hidden" id="edit_sid" name="station_id">
                 <div class="form-grid">
                     <div class="form-group"><label>Name</label><input id="edit_sname" name="station_name"></div>

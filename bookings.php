@@ -1,6 +1,6 @@
 <?php
-require_once 'security.php';
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'user') {
+session_start();
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'user') {
     header('Location: index.php');
     exit();
 }
@@ -9,20 +9,15 @@ require_once 'db.php';
 
 $user_id = (int)$_SESSION['user_id'];
 
-$stmt = mysqli_prepare(
-    $conn,
-    "SELECT t.TicketID, p.PassengerName, tr.TrainNumber, tr.TrainName, tr.FromStation,
-            tr.ToStation, tr.DepartureTime, tr.ArrivalTime, t.Status, t.BookingDate, t.Fare
-     FROM TICKET t
-     JOIN PASSENGER p ON t.PassengerID = p.PassengerID
-     JOIN TRAIN tr ON t.TrainID = tr.TrainID
-     WHERE t.UserID = ?
-     ORDER BY t.BookingDate DESC"
-);
-mysqli_stmt_bind_param($stmt, "i", $user_id);
-mysqli_stmt_execute($stmt);
-$bookings_result = mysqli_stmt_get_result($stmt);
-mysqli_stmt_close($stmt);
+$bookings_query = "SELECT t.TicketID, p.PassengerName, tr.TrainNumber, tr.TrainName, tr.FromStation, 
+                 tr.ToStation, tr.DepartureTime, tr.ArrivalTime, t.Status, t.BookingDate, t.Fare
+                   FROM TICKET t
+                   JOIN PASSENGER p ON t.PassengerID = p.PassengerID
+                   JOIN TRAIN tr ON t.TrainID = tr.TrainID
+                   WHERE t.UserID = $user_id
+                   ORDER BY t.BookingDate DESC";
+
+$bookings_result = mysqli_query($conn, $bookings_query);
 ?>
 <!DOCTYPE html>
 <html>

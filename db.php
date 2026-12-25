@@ -21,12 +21,8 @@ if (file_exists($ca_path)) {
 
 // Connect securely
 if (!mysqli_real_connect($conn, $host, $user, $pass, $db, $port, NULL, MYSQLI_CLIENT_SSL)) {
-    error_log("Database connection failed: " . mysqli_connect_error());
-    http_response_code(500);
-    die("Database connection failed. Please try again later.");
+    die("Connection failed: " . mysqli_connect_error());
 }
-
-mysqli_set_charset($conn, "utf8mb4");
 
 // optional cleanup
 unset($host, $user, $pass, $db, $port, $ca_path);

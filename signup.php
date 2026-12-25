@@ -1,67 +1,46 @@
 <?php
-require_once 'security.php';
+session_start();
+
 require_once 'db.php';
 
 $signup_error = '';
 $signup_success = '';
 
 // Handle signup form
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['signup_btn'])) {
-    if (!verify_csrf()) {
-        $signup_error = "Invalid request. Please refresh and try again.";
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['signup_btn'])) {
+    $full_name = mysqli_real_escape_string($conn, $_POST['full_name']);
+    $email = mysqli_real_escape_string($conn, $_POST['email']);
+    $phone = mysqli_real_escape_string($conn, $_POST['phone']);
+    $password = $_POST['password'];
+    $confirm_password = $_POST['confirm_password'];
+    
+    // Validation
+    if (empty($full_name) || empty($email) || empty($phone) || empty($password)) {
+        $signup_error = "All fields are required!";
+    } elseif (strlen($password) < 6) {
+        $signup_error = "Password must be at least 6 characters!";
+    } elseif ($password !== $confirm_password) {
+        $signup_error = "Passwords do not match!";
     } else {
-        $full_name = trim((string) ($_POST['full_name'] ?? ''));
-        $email = trim((string) ($_POST['email'] ?? ''));
-        $phone = trim((string) ($_POST['phone'] ?? ''));
-        $password = (string) ($_POST['password'] ?? '');
-        $confirm_password = (string) ($_POST['confirm_password'] ?? '');
-
-        // Validation
-        if ($full_name === '' || $email === '' || $phone === '' || $password === '') {
-            $signup_error = "All fields are required!";
-        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $signup_error = "Please enter a valid email address!";
-        } elseif (strlen($password) < 6) {
-            $signup_error = "Password must be at least 6 characters!";
-        } elseif ($password !== $confirm_password) {
-            $signup_error = "Passwords do not match!";
+        // Check if email already exists
+        $check_query = "SELECT Email FROM USERS WHERE Email = '$email'";
+        $check_result = mysqli_query($conn, $check_query);
+        
+        if (mysqli_num_rows($check_result) > 0) {
+            $signup_error = "Email already registered!";
         } else {
-            // Check if email already exists
-            $check_stmt = mysqli_prepare($conn, "SELECT 1 FROM USERS WHERE Email = ? LIMIT 1");
-            if ($check_stmt) {
-                mysqli_stmt_bind_param($check_stmt, "s", $email);
-                mysqli_stmt_execute($check_stmt);
-                $check_result = mysqli_stmt_get_result($check_stmt);
-                $exists = $check_result && mysqli_num_rows($check_result) > 0;
-                mysqli_stmt_close($check_stmt);
-
-                if ($exists) {
-                    $signup_error = "Email already registered!";
-                } else {
-                    // Hash password
-                    $hashed_password = password_hash($password, PASSWORD_BCRYPT);
-
-                    // Insert user using prepared statement
-                    $role = 'user';
-                    $insert_stmt = mysqli_prepare($conn, "INSERT INTO USERS (Name, Email, Phone, Password, Role) VALUES (?, ?, ?, ?, ?)");
-                    if ($insert_stmt) {
-                        mysqli_stmt_bind_param($insert_stmt, "sssss", $full_name, $email, $phone, $hashed_password, $role);
-                        if (mysqli_stmt_execute($insert_stmt)) {
-                            $signup_success = "Account created successfully! Redirecting to login...";
-                            header("Refresh: 2; url=index.php");
-                        } else {
-                            error_log("Signup insert failed: " . mysqli_stmt_error($insert_stmt));
-                            $signup_error = "Error creating account. Please try again.";
-                        }
-                        mysqli_stmt_close($insert_stmt);
-                    } else {
-                        error_log("Signup prepare failed: " . mysqli_error($conn));
-                        $signup_error = "Error creating account. Please try again.";
-                    }
-                }
+            // Hash password
+            $hashed_password = password_hash($password, PASSWORD_BCRYPT);
+            
+            // Insert user
+            $insert_query = "INSERT INTO USERS (Name, Email, Phone, Password, Role) 
+                           VALUES ('$full_name', '$email', '$phone', '$hashed_password', 'user')";
+            
+            if (mysqli_query($conn, $insert_query)) {
+                $signup_success = "Account created successfully! Redirecting to login...";
+                header("Refresh: 2; url=index.php");
             } else {
-                error_log("Signup check prepare failed: " . mysqli_error($conn));
-                $signup_error = "Error creating account. Please try again.";
+                $signup_error = "Error creating account: " . mysqli_error($conn);
             }
         }
     }
@@ -241,7 +220,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['signup_btn'])) {
         <?php endif; ?>
 
         <form method="POST" action="">
-            <?php echo csrf_field(); ?>
             <div class="form-row">
                 <div class="form-group">
                     <label for="full_name">Full Name</label>
